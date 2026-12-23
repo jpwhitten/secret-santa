@@ -1781,7 +1781,7 @@
     <li><strong>Hedge your bets:</strong> lock a hunch early for big points, and keep some pins back for when the clues firm up.</li>
     <li><strong>Stay hidden.</strong> As a Santa you start with 10 stealth points and lose 1 for every pin your giftee puts in you. (If they don't place all 10 pins, you get 5. No complete fact file, no stealth points.)</li>
     <li><strong>Fact files must be true.</strong> Out loud, though, everyone denies everything &mdash; lying is part of the game!</li>
-    <li><strong>The Circle of Santas:</strong> guess who is buying for <em>everyone else</em> too. Each case has a 20-point pot, split between everyone who gets it right &mdash; so a case only you crack pays the full 20. Earlier lock-ins take a bigger share, just like pins.</li>
+    <li><strong>The Circle of Santas:</strong> guess who is buying for <em>everyone</em> &mdash; your own Santa included, on top of your pins. Each case has a 20-point pot, split between everyone who gets it right &mdash; so a case only you crack pays the full 20. Earlier lock-ins take a bigger share, just like pins.</li>
     <li><strong>Circle stealth:</strong> as a Santa you also earn up to 20 points for the share of people who guess wrong about who you're buying for in the Circle. Fool everyone who tries and it's all 20; if nobody tries, you get 5.</li>
     <li>Your Santa and the scores are revealed on Christmas Day. &#127876;</li>
   </ol>
@@ -2603,9 +2603,9 @@
     updateGameDot();
   }
 
-  // ---------- The Circle of Santas: guess everyone else's Santa ----------
+  // ---------- The Circle of Santas: guess everyone's Santa, your own included ----------
   const MAP_POT = 20;
-  const mapCases = () => sleuth.data.players.filter((p) => p !== match.g);
+  const mapCases = () => sleuth.data.players;
   const mapLocked = (who) => sleuth.data.map[who] && sleuth.data.map[who].c !== null;
   const mapWeight = (guess) => (guess.c === null ? 0.5 : MULTIPLIERS[Math.min(guess.c, CLUE_COUNT)]);
 
@@ -2638,23 +2638,23 @@
       if (who === match.r) {
         card.append(el("div", { className: "note-chip", textContent: "\u{1F381} Your giftee \u2014 you know this one!" }));
       } else if (d.revealed) {
-        const santa = d.pairs[who];
+        const santa = d.pairs[who] || (who === match.g ? d.santa : undefined);
         card.append(el("div", { className: "ask", textContent: `Santa: ${santa}` }));
         const result = (d.map_cases || {})[who];
         const crackers = result ? result.correct : 0;
-        if (guess && guess.s === santa) {
+        if (guess && guess.s === santa && result) {
           const share = (MAP_POT * mapWeight(guess)) / result.weight;
           card.append(el("div", { className: "note-chip win", textContent: `\u2713 +${share.toFixed(1)} pts (${crackers} got it)` }));
         } else {
           card.append(el("div", { className: "note-chip miss", textContent: guess ? `\u2717 You said ${guess.s}` : `${crackers} got it` }));
         }
       } else {
-        card.append(el("div", { className: "ask", textContent: `${who}'s Santa is\u2026` }));
-        const options = mapCases().filter((s) => s !== who);
+        card.append(el("div", { className: "ask", textContent: who === match.g ? "Your Santa is\u2026" : `${who}'s Santa is\u2026` }));
+        const options = d.players.filter((s) => s !== who && s !== match.g);  // you know you're not anyone else's Santa
         const select = el("select", { disabled: mapLocked(who) },
           el("option", { value: "", textContent: "\u2753 No guess yet" }),
           ...options.map((s) => el("option", { value: s, textContent: s })));
-        select.setAttribute("aria-label", `Who is ${who}'s Santa?`);
+        select.setAttribute("aria-label", who === match.g ? "Who is your Santa?" : `Who is ${who}'s Santa?`);
         select.value = mapLocked(who) ? guess.s : (sleuth.mapDraft[who] || "");
         select.addEventListener("change", () => {
           if (select.value) sleuth.mapDraft[who] = select.value;
@@ -2682,8 +2682,22 @@
 
   async function saveMap(lock) {
     try {
-      sleuth.data.map = await rpc("santa_set_map", { p_year: year, p_name: match.g, p_token: match.k, p_guesses: sleuth.mapDraft, p_lock: lock });
-      if (lock) {
+      const send = (guesses) => rpc("santa_set_map", { p_year: year, p_name: match.g, p_token: match.k, p_guesses: guesses, p_lock: lock });
+      const { [match.g]: ownGuess, ...others } = sleuth.mapDraft;
+      let saved;
+      try {
+        saved = await send(sleuth.mapDraft);
+      } catch (err) {
+        // If the server won't take a guess about your own Santa, don't lose the rest with it
+        if (!ownGuess || (lock && !Object.keys(others).length)) throw err;
+        saved = await send(others);
+      }
+      sleuth.data.map = saved;
+      if (ownGuess && !saved[match.g]) {
+        if (lock) sleuth.mapDraft = {};
+        else delete sleuth.mapDraft[match.g];
+        setStatus("caseStatus", "Your guess about your own Santa wasn't accepted \u2014 any others are saved.", true);
+      } else if (lock) {
         sleuth.mapDraft = {};
         play("thud");
         setStatus("caseStatus", `\u{1F512} Locked in at \u00d7${currentMultiplier()}.`);
@@ -3137,7 +3151,7 @@
       body.append(
         el("div", { className: "ob-icon", textContent: "\u{1F389}" }),
         el("h3", { id: "obTitle", textContent: "You're all set, detective!" }),
-        el("p", { className: "ob-text", textContent: `Clues about your Santa start on ${fmtDate(sleuth.data.clue_dates[0])}. Pop into the office any time to pin your suspects \u2014 and try cracking everyone else's Santa in the Circle of Santas.` }));
+        el("p", { className: "ob-text", textContent: `Clues about your Santa start on ${fmtDate(sleuth.data.clue_dates[0])}. Pop into the office any time to pin your suspects \u2014 and try cracking everyone's Santa in the Circle of Santas.` }));
       next("Step into the office \u2192");
     }
   }
